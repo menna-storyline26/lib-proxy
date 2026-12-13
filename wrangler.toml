@@ -25,5 +25,5 @@ simple = { limit = 10, period = 60 }
 
 [[rules]]
 type = "Text"
-globs = ["**/*.html"]
+globs = ["**/*.html", "public/pdf.min.js"]
 fallthrough = true
