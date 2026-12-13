@@ -4,6 +4,7 @@ const AUDIENCES = [
     '507265551325-jt3ojp7s5hidlpgmnsgrqbu00tmoo80l.apps.googleusercontent.com',
     '507265551325-vc4ib12qjd61ujgsr9uqav3fjc5dp84s.apps.googleusercontent.com',
 ];
+const OAUTH_CLIENT = '507265551325-jt3ojp7s5hidlpgmnsgrqbu00tmoo80l.apps.googleusercontent.com';
 const COOKIE_SESS = 'mkt_sess';
 const COOKIE_STATE = 'mkt_state';
 const SCOPES = 'openid email profile https://www.googleapis.com/auth/drive.appdata';
@@ -50,7 +51,7 @@ function redirect(location, extraCookies = []) {
 }
 
 async function tokenEndpoint(env, params) {
-    const body = new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, ...params });
+    const body = new URLSearchParams({ client_id: OAUTH_CLIENT, client_secret: env.GOOGLE_CLIENT_SECRET, ...params });
     const res = await fetch('https://oauth2.googleapis.com/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -62,14 +63,14 @@ async function tokenEndpoint(env, params) {
 
 async function authRoute(request, env, url) {
     const base = url.origin;
-    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.COOKIE_KEY || !env.ALLOWED_EMAIL) {
+    if (!env.GOOGLE_CLIENT_SECRET || !env.COOKIE_KEY || !env.ALLOWED_EMAIL) {
         return new Response('setup', { status: 503 });
     }
 
     if (url.pathname === '/auth/login') {
         const state = b64u(crypto.getRandomValues(new Uint8Array(16)));
         const auth = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-        auth.searchParams.set('client_id', env.GOOGLE_CLIENT_ID);
+        auth.searchParams.set('client_id', OAUTH_CLIENT);
         auth.searchParams.set('redirect_uri', `${base}/auth/callback`);
         auth.searchParams.set('response_type', 'code');
         auth.searchParams.set('scope', SCOPES);
