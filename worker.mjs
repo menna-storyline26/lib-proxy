@@ -61,7 +61,7 @@ export default {
             if (!env[secret]) { reasons.push(secret + ':missing'); continue; }
             try {
                 const r = await fetch(endpoint, {
-                    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(18000),
+                    method: 'POST', signal: AbortSignal.timeout(20000),
                     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env[secret]}` },
                     body: JSON.stringify({ model, ...(secret === 'OPENROUTER_SECRET' ? { provider: { data_collection: 'deny', zdr: true }, store: false } : {}), max_tokens: 700, temperature: 0.3, messages: [
                         { role: 'system', content: system }, { role: 'user', content: question.trim() },
@@ -70,7 +70,7 @@ export default {
                 if (!r.ok) { reasons.push(secret + ':' + r.status); continue; }
                 const answer = (await r.json()).choices?.[0]?.message?.content;
                 if (typeof answer === 'string' && answer.trim()) return reply(200, { answer: answer.trim().slice(0, 6000) });
-            } catch { reasons.push(secret + ':error'); }
+            } catch (err) { reasons.push(secret + ':error:' + String(err && err.message || err).slice(0, 90)); }
         }
         return reply(503, { error: 'unavailable', reasons });
     },
