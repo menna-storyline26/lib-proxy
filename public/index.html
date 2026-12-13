@@ -3106,6 +3106,7 @@ body:has(.login-page) .chat-launch { display: none; }
     }
 
     let saveTimer = null;
+    let reloadedForPull = false;
 
     // أول ما التطبيق يفتح: اقرأ السحابة وادمج قبل أي كتابة، ولو الرف اتغير نعرضه من جديد.
     async function pullThenMaybeReload() {
@@ -3115,13 +3116,9 @@ body:has(.login-page) .chat-launch { display: none; }
             await syncNow();
             await stampSync();
             const after = signature(await all('books'));
-            if (before !== after) {
-                let already = '';
-                try { already = sessionStorage.getItem('maktabti-reloaded-after-pull') || ''; } catch (err) { /* ignore */ }
-                if (!already) {
-                    try { sessionStorage.setItem('maktabti-reloaded-after-pull', '1'); } catch (err) { /* ignore */ }
-                    location.reload();
-                }
+            if (before !== after && !reloadedForPull) {
+                reloadedForPull = true;
+                location.reload();
             }
         } catch (err) { /* quiet */ }
     }
