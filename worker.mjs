@@ -143,15 +143,17 @@ async function authRoute(request, env, url) {
             const bin = await fetch('https://www.googleapis.com/drive/v3/files/' + file.id + '?alt=media', { headers: { Authorization: 'Bearer ' + oldToken } });
             if (!bin.ok) continue;
             const buf = await bin.arrayBuffer();
-            const boundary = 'mkt-migrate';
-            const meta = JSON.stringify({ name: file.name, parents: ['appDataFolder'] });
-            const body = new Blob([
-                '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n', meta,
-                '\r\n--' + boundary + '\r\nContent-Type: application/octet-stream\r\n\r\n', buf,
-                '\r\n--' + boundary + '--',
-            ]);
-            const up = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
-                method: 'POST', headers: { Authorization: 'Bearer ' + newToken }, body,
+            const created = await fetch('https://www.googleapis.com/drive/v3/files', {
+                method: 'POST',
+                headers: { Authorization: 'Bearer ' + newToken, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: file.name, parents: ['appDataFolder'] }),
+            });
+            if (!created.ok) continue;
+            const made = await created.json();
+            const up = await fetch('https://www.googleapis.com/upload/drive/v3/files/' + made.id + '?uploadType=media', {
+                method: 'PATCH',
+                headers: { Authorization: 'Bearer ' + newToken, 'Content-Type': 'application/octet-stream' },
+                body: buf,
             });
             if (up.ok) copied += 1;
         }
