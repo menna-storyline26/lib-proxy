@@ -157,7 +157,7 @@ async function authRoute(request, env, url) {
             });
             if (up.ok) copied += 1;
         }
-        return redirect('/?migrated=' + copied);
+        return new Response(JSON.stringify({ old: (oldList.files || []).length, have: (newList.files || []).length, copied }), { headers: { 'Content-Type': 'application/json' } });
     }
 
     if (url.pathname === '/auth/logout') {
