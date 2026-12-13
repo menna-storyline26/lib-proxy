@@ -2485,6 +2485,8 @@ body:has(.login-page) .chat-launch { display: none; }
     const SILENT_KEY = 'maktabti-silent-at';
     const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
     const SILENT_STATE = 'refresh';
+    const HOSTED = /\.workers\.dev$/i.test(location.hostname);
+    const ACCESS_KEY = 'maktabti-access';
 
     function clientId() {
         const meta = document.querySelector('meta[name="maktabti-client-id"]');
@@ -2520,9 +2522,12 @@ body:has(.login-page) .chat-launch { display: none; }
 
     function clearAuth() {
         try { localStorage.removeItem(SESSION_KEY); } catch (err) { /* ignore */ }
+        try { localStorage.removeItem(ACCESS_KEY); } catch (err) { /* ignore */ }
+        if (HOSTED) { fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {}); }
     }
 
     function hasSession() {
+        if (HOSTED) { try { return localStorage.getItem('maktabti-seen') === '1'; } catch (err) { return false; } }
         const store = readStore();
         return !!(store && (store.email || store.seen));
     }
@@ -2583,13 +2588,44 @@ body:has(.login-page) .chat-launch { display: none; }
         return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
     }
 
+    function readAccess() {
+        try {
+            const raw = localStorage.getItem(ACCESS_KEY);
+            const parsed = raw ? JSON.parse(raw) : null;
+            if (!parsed || !parsed.accessToken) return null;
+            if (parsed.expiresAt && parsed.expiresAt < Date.now()) return null;
+            return parsed;
+        } catch (err) { return null; }
+    }
+
+    function writeAccess(accessToken, expiresIn) {
+        const row = { accessToken, expiresAt: Date.now() + Math.max(60, Number(expiresIn || 3599) - 120) * 1000 };
+        try { localStorage.setItem(ACCESS_KEY, JSON.stringify(row)); } catch (err) { /* ignore */ }
+        return row;
+    }
+
+    async function hostedToken() {
+        try {
+            const res = await fetch('/auth/token', { credentials: 'same-origin', cache: 'no-store' });
+            if (res.status === 401) { try { localStorage.removeItem(ACCESS_KEY); } catch (err) { /* ignore */ } return 'none'; }
+            if (!res.ok) return 'failed';
+            const data = await res.json();
+            if (!data || !data.access_token) return 'failed';
+            writeAccess(data.access_token, data.expires_in);
+            try { localStorage.setItem('maktabti-seen', '1'); } catch (err) { /* ignore */ }
+            return 'fresh';
+        } catch (err) { return 'failed'; }
+    }
+
     function signIn(action) {
         try { sessionStorage.setItem(PENDING_KEY, action || 'sync'); } catch (err) { /* ignore */ }
+        if (HOSTED) { location.assign('/auth/login'); return; }
         location.assign(authorizeUrl(action || 'sync', 'select_account', email() || ''));
     }
 
     // تحويل صامت: جوجل بترجع توكن جديد على طول لو جلسة جوجل لسه مفتوحة.
     async function ensureFresh() {
+        if (HOSTED) return hostedToken();
         if (readAuth()) return 'fresh';
         if (!hasSession()) return 'none';
         let last = 0;
@@ -2609,6 +2645,10 @@ body:has(.login-page) .chat-launch { display: none; }
     }
 
     function token() {
+        if (HOSTED) {
+            const row = readAccess();
+            return row ? row.accessToken : '';
+        }
         const auth = readAuth();
         return auth ? auth.accessToken : '';
     }
@@ -2628,6 +2668,7 @@ body:has(.login-page) .chat-launch { display: none; }
         hasSession,
         returned,
         hasToken: () => !!token(),
+        hosted: HOSTED,
     };
 })();
 </script>
@@ -3306,12 +3347,14 @@ body:has(.login-page) .chat-launch { display: none; }
         const module = window.MaktabtiAuth;
         const returned = module && module.returned;
         let signed = !!(module && module.hasToken());
-        if (!signed && module && module.hasSession && module.hasSession()) {
-            // كان في جلسة قبل كده: بنجدد التوكن بصمت بدل ما نطلب دخول تاني.
+        if (!signed && module && module.ensureFresh) {
+            // بنجيب توكن من الجلسة (كوكي على نفس الدومين) أو بنجدد بصمت.
             const outcome = await module.ensureFresh();
             if (outcome === 'redirecting') return;
             signed = !!(module && module.hasToken());
-            if (!signed) { sessionBanner(); mountGear(); scheduleBackgroundSync(); return; }
+            if (!signed && (outcome === 'failed' || (module.hasSession && module.hasSession()))) {
+                sessionBanner(); mountGear(); scheduleBackgroundSync(); return;
+            }
         }
         if (signed) {
             mountGear();

@@ -1,5 +1,9 @@
 import INDEX_HTML from './public/index.html';
 
+const AUDIENCES = [
+    '507265551325-jt3ojp7s5hidlpgmnsgrqbu00tmoo80l.apps.googleusercontent.com',
+    '507265551325-vc4ib12qjd61ujgsr9uqav3fjc5dp84s.apps.googleusercontent.com',
+];
 const COOKIE_SESS = 'mkt_sess';
 const COOKIE_STATE = 'mkt_state';
 const SCOPES = 'openid email profile https://www.googleapis.com/auth/drive.appdata';
@@ -160,7 +164,7 @@ export default {
         try {
             const info = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(token)}`,
                 { signal: AbortSignal.timeout(8000) }).then(res => (res.ok ? res.json() : null));
-            if (!info || info.aud !== env.GOOGLE_CLIENT_ID || Number(info.expires_in) <= 0) return reply(401, { error: 'sign_in' });
+            if (!info || !(AUDIENCES.includes(info.aud) || info.aud === env.GOOGLE_CLIENT_ID) || Number(info.expires_in) <= 0) return reply(401, { error: 'sign_in' });
             if (String(info.email_verified) !== 'true' || typeof info.email !== 'string'
                 || info.email.toLowerCase() !== env.ALLOWED_EMAIL.toLowerCase()) return reply(403, { error: 'not_allowed' });
             user = info.sub;
