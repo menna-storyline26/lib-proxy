@@ -1,6 +1,3 @@
-import INDEX_HTML from './public/index.html';
-import PDFJS from './public/pdf.min.txt';
-import PDFJS from './public/pdf.min.js';
 
 const AUDIENCES = [
     '507265551325-jt3ojp7s5hidlpgmnsgrqbu00tmoo80l.apps.googleusercontent.com',
@@ -112,6 +109,42 @@ async function authRoute(request, env, url) {
         return redirect('/', [sessCookie(sealed, YEAR), `${COOKIE_STATE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`]);
     }
 
+    if (url.pathname === '/auth/exchange' || url.pathname === '/auth/refresh') {
+        const cors = {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'Access-Control-Allow-Origin': 'https://menna-storyline26.github.io',
+            'Access-Control-Allow-Headers': 'Content-Type',
+            'Access-Control-Allow-Methods': 'POST, OPTIONS',
+        };
+        if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+        if (request.method !== 'POST') return new Response(JSON.stringify({ error: 'method' }), { status: 405, headers: cors });
+        let body = {};
+        try { body = await request.json(); } catch { body = {}; }
+        if (url.pathname === '/auth/exchange') {
+            if (!body.code || !body.redirect_uri) return new Response(JSON.stringify({ error: 'input' }), { status: 400, headers: cors });
+            const { ok, data } = await tokenEndpoint(env, {
+                grant_type: 'authorization_code',
+                code: String(body.code),
+                redirect_uri: String(body.redirect_uri),
+            });
+            if (!ok || !data || !data.refresh_token) return new Response(JSON.stringify({ error: 'exchange' }), { status: 400, headers: cors });
+            return new Response(JSON.stringify({
+                refresh_token: data.refresh_token,
+                access_token: data.access_token,
+                expires_in: Number(data.expires_in) || 3599,
+            }), { headers: cors });
+        }
+        if (!body.refresh_token) return new Response(JSON.stringify({ error: 'input' }), { status: 400, headers: cors });
+        const { ok, data } = await tokenEndpoint(env, { grant_type: 'refresh_token', refresh_token: String(body.refresh_token) });
+        if (!ok || !data || !data.access_token) return new Response(JSON.stringify({ error: 'expired' }), { status: 401, headers: cors });
+        return new Response(JSON.stringify({
+            access_token: data.access_token,
+            expires_in: Number(data.expires_in) || 3599,
+            refresh_token: data.refresh_token || undefined,
+        }), { headers: cors });
+    }
+
     if (url.pathname === '/auth/token') {
         const sealed = readCookie(request, COOKIE_SESS);
         if (!sealed) return new Response(JSON.stringify({ error: 'none' }), { status: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
@@ -181,15 +214,13 @@ export default {
     async fetch(request, env) {
         const origin = request.headers.get('Origin');
         const url = new URL(request.url);
+        if (url.pathname === '/') return new Response(null, { status: 302, headers: { Location: 'https://menna-storyline26.github.io/maktabti-chat/' } });
         if (url.pathname.startsWith('/auth/')) return authRoute(request, env, url);
         if (request.method === 'GET' && url.pathname === '/pdf.min.js') {
             return new Response(PDFJS, { headers: { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=86400' } });
         }
         if (request.method === 'GET' && url.pathname === '/pdf.min.js') {
             return new Response(PDFJS, { headers: { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=86400' } });
-        }
-        if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
-            return new Response(INDEX_HTML, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
         }
         const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Vary': 'Origin', 'Cache-Control': 'no-store' };
         const reply = (status, body) => new Response(JSON.stringify(body), { status, headers });
