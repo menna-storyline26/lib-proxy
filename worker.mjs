@@ -104,9 +104,9 @@ async function authRoute(request, env, url) {
                 email = String((info && info.email) || '').toLowerCase();
             } catch { /* ignore */ }
         }
-        if (email !== String(env.ALLOWED_EMAIL).toLowerCase()) return redirect(`${env.APP_ORIGIN}/?auth=denied`);
+        if (email !== String(env.ALLOWED_EMAIL).toLowerCase()) return redirect(`${env.APP_ORIGIN}/maktabti-chat/?auth=denied`);
         // بنسلّم الـrefresh token للتطبيق في الـhash (مش بيتبعت للسيرفر) والتطبيق بيحفظه على الجهاز.
-        const target = `${env.APP_ORIGIN}/#rt=${encodeURIComponent(data.refresh_token)}`;
+        const target = `${env.APP_ORIGIN}/maktabti-chat/#rt=${encodeURIComponent(data.refresh_token)}`;
         return redirect(target, [`${COOKIE_STATE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`]);
     }
 
