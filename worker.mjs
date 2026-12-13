@@ -104,9 +104,10 @@ async function authRoute(request, env, url) {
                 email = String((info && info.email) || '').toLowerCase();
             } catch { /* ignore */ }
         }
-        if (email !== String(env.ALLOWED_EMAIL).toLowerCase()) return redirect('/?auth=denied');
-        const sealed = await seal(env, { rt: data.refresh_token, email });
-        return redirect('/', [sessCookie(sealed, YEAR), `${COOKIE_STATE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`]);
+        if (email !== String(env.ALLOWED_EMAIL).toLowerCase()) return redirect(`${env.APP_ORIGIN}/?auth=denied`);
+        // بنسلّم الـrefresh token للتطبيق في الـhash (مش بيتبعت للسيرفر) والتطبيق بيحفظه على الجهاز.
+        const target = `${env.APP_ORIGIN}/#rt=${encodeURIComponent(data.refresh_token)}`;
+        return redirect(target, [`${COOKIE_STATE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`]);
     }
 
     if (url.pathname === '/auth/exchange' || url.pathname === '/auth/refresh') {
