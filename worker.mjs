@@ -1,6 +1,3 @@
-import { createRemoteJWKSet, jwtVerify } from 'jose';
-
-const googleKeys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
 const system = 'أنت رفيق المعرفة، بتتكلم بالمصري. جاوب عن الأدب والكتب فقط. متخمنش مؤلف أو حبكة أو اقتباس لو مش متأكد. قول إنك مش عارف بدل التأليف. بلاش حرق للأحداث من غير ما يتطلب. متطلبش بيانات شخصية. جاوب باختصار.';
 const targets = [
     ['GROQ_SECRET', 'https://api.groq.com/openai/v1/chat/completions', 'qwen/qwen3.8-27b'],
@@ -27,13 +24,12 @@ export default {
         if (!(await env.IP_LIMIT.limit({ key: ip })).success) return reply(429, { error: 'limit' });
         let user;
         try {
-            const { payload } = await jwtVerify(token, googleKeys, {
-                issuer: ['https://accounts.google.com', 'accounts.google.com'], audience: env.GOOGLE_CLIENT_ID,
-                algorithms: ['RS256'], requiredClaims: ['exp', 'iat', 'sub'],
-            });
-            if (payload.email_verified !== true || typeof payload.email !== 'string'
-                || payload.email.toLowerCase() !== env.ALLOWED_EMAIL.toLowerCase()) return reply(403, { error: 'not_allowed' });
-            user = payload.sub;
+            const info = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(token)}`,
+                { signal: AbortSignal.timeout(8000) }).then(res => (res.ok ? res.json() : null));
+            if (!info || info.aud !== env.GOOGLE_CLIENT_ID || Number(info.expires_in) <= 0) return reply(401, { error: 'sign_in' });
+            if (String(info.email_verified) !== 'true' || typeof info.email !== 'string'
+                || info.email.toLowerCase() !== env.ALLOWED_EMAIL.toLowerCase()) return reply(403, { error: 'not_allowed' });
+            user = info.sub;
         } catch { return reply(401, { error: 'sign_in' }); }
         if (!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) return reply(415, { error: 'json' });
         let question;
