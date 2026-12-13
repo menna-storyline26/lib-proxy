@@ -1,4 +1,5 @@
 import INDEX_HTML from './public/index.html';
+import PDFJS from './public/pdf.min.txt';
 import PDFJS from './public/pdf.min.js';
 
 const AUDIENCES = [
@@ -181,6 +182,9 @@ export default {
         const origin = request.headers.get('Origin');
         const url = new URL(request.url);
         if (url.pathname.startsWith('/auth/')) return authRoute(request, env, url);
+        if (request.method === 'GET' && url.pathname === '/pdf.min.js') {
+            return new Response(PDFJS, { headers: { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=86400' } });
+        }
         if (request.method === 'GET' && url.pathname === '/pdf.min.js') {
             return new Response(PDFJS, { headers: { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=86400' } });
         }
