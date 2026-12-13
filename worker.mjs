@@ -1,3 +1,133 @@
+import INDEX_HTML from './public/index.html';
+
+const COOKIE_SESS = 'mkt_sess';
+const COOKIE_STATE = 'mkt_state';
+const SCOPES = 'openid email profile https://www.googleapis.com/auth/drive.appdata';
+const YEAR = 31536000;
+
+const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = (str) => Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4)), (c) => c.charCodeAt(0));
+
+async function cookieKey(env) {
+    const raw = Uint8Array.from(atob(env.COOKIE_KEY || ''), (c) => c.charCodeAt(0));
+    return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+
+async function seal(env, obj) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await cookieKey(env), new TextEncoder().encode(JSON.stringify(obj)));
+    return b64u(iv) + '.' + b64u(ct);
+}
+
+async function unseal(env, value) {
+    const [ivPart, ctPart] = String(value || '').split('.');
+    if (!ivPart || !ctPart) return null;
+    try {
+        const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64u(ivPart) }, await cookieKey(env), unb64u(ctPart));
+        return JSON.parse(new TextDecoder().decode(pt));
+    } catch { return null; }
+}
+
+const readCookie = (request, name) => {
+    const raw = request.headers.get('Cookie') || '';
+    for (const part of raw.split(';')) {
+        const [k, ...rest] = part.trim().split('=');
+        if (k === name) return rest.join('=');
+    }
+    return '';
+};
+
+const sessCookie = (value, maxAge) => `${COOKIE_SESS}=${value}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
+
+function redirect(location, extraCookies = []) {
+    const headers = new Headers({ Location: location, 'Cache-Control': 'no-store' });
+    extraCookies.forEach((c) => headers.append('Set-Cookie', c));
+    return new Response(null, { status: 302, headers });
+}
+
+async function tokenEndpoint(env, params) {
+    const body = new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, ...params });
+    const res = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body,
+    });
+    const data = await res.json().catch(() => null);
+    return { ok: res.ok, data };
+}
+
+async function authRoute(request, env, url) {
+    const base = url.origin;
+    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !env.COOKIE_KEY || !env.ALLOWED_EMAIL) {
+        return new Response('setup', { status: 503 });
+    }
+
+    if (url.pathname === '/auth/login') {
+        const state = b64u(crypto.getRandomValues(new Uint8Array(16)));
+        const auth = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+        auth.searchParams.set('client_id', env.GOOGLE_CLIENT_ID);
+        auth.searchParams.set('redirect_uri', `${base}/auth/callback`);
+        auth.searchParams.set('response_type', 'code');
+        auth.searchParams.set('scope', SCOPES);
+        auth.searchParams.set('access_type', 'offline');
+        auth.searchParams.set('prompt', 'consent');
+        auth.searchParams.set('include_granted_scopes', 'true');
+        auth.searchParams.set('state', state);
+        if (env.ALLOWED_EMAIL) auth.searchParams.set('login_hint', env.ALLOWED_EMAIL);
+        return redirect(auth.toString(), [`${COOKIE_STATE}=${state}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=600`]);
+    }
+
+    if (url.pathname === '/auth/callback') {
+        const state = url.searchParams.get('state') || '';
+        if (!state || state !== readCookie(request, COOKIE_STATE)) return redirect('/?auth=state');
+        const code = url.searchParams.get('code') || '';
+        if (!code) return redirect('/?auth=cancelled');
+        const { ok, data } = await tokenEndpoint(env, {
+            grant_type: 'authorization_code',
+            code,
+            redirect_uri: `${base}/auth/callback`,
+        });
+        if (!ok || !data || !data.refresh_token) return redirect('/?auth=exchange');
+        let email = '';
+        try {
+            const payload = JSON.parse(atob(String(data.id_token || '').split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+            email = String(payload.email || '').toLowerCase();
+        } catch { /* ignore */ }
+        if (!email) {
+            try {
+                const info = await fetch('https://oauth2.googleapis.com/tokeninfo?access_token=' + encodeURIComponent(data.access_token))
+                    .then((r) => (r.ok ? r.json() : null));
+                email = String((info && info.email) || '').toLowerCase();
+            } catch { /* ignore */ }
+        }
+        if (email !== String(env.ALLOWED_EMAIL).toLowerCase()) return redirect('/?auth=denied');
+        const sealed = await seal(env, { rt: data.refresh_token, email });
+        return redirect('/', [sessCookie(sealed, YEAR), `${COOKIE_STATE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`]);
+    }
+
+    if (url.pathname === '/auth/token') {
+        const sealed = readCookie(request, COOKIE_SESS);
+        if (!sealed) return new Response(JSON.stringify({ error: 'none' }), { status: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+        const box = await unseal(env, sealed);
+        if (!box || !box.rt) return new Response(JSON.stringify({ error: 'none' }), { status: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+        const { ok, data } = await tokenEndpoint(env, { grant_type: 'refresh_token', refresh_token: box.rt });
+        if (!ok || !data || !data.access_token) {
+            return new Response(JSON.stringify({ error: 'expired' }), { status: 401, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+        }
+        const headers = new Headers({ 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        if (data.refresh_token) headers.append('Set-Cookie', sessCookie(await seal(env, { rt: data.refresh_token, email: box.email }), YEAR));
+        return new Response(JSON.stringify({ access_token: data.access_token, expires_in: Number(data.expires_in) || 3599 }), { headers });
+    }
+
+    if (url.pathname === '/auth/logout') {
+        return new Response(JSON.stringify({ ok: true }), {
+            headers: { 'Content-Type': 'application/json', 'Set-Cookie': sessCookie('', 0), 'Cache-Control': 'no-store' },
+        });
+    }
+
+    return new Response('not found', { status: 404 });
+}
+
 const system = 'أنت رفيق المعرفة، بتتكلم بالمصري. جاوب عن الأدب والكتب فقط. متخمنش مؤلف أو حبكة أو اقتباس لو مش متأكد. قول إنك مش عارف بدل التأليف. بلاش حرق للأحداث من غير ما يتطلب. متطلبش بيانات شخصية. جاوب باختصار.';
 const targets = [
     ['GROQ_SECRET', 'https://api.groq.com/openai/v1/chat/completions', 'qwen/qwen3.8-27b'],
@@ -8,10 +138,14 @@ export default {
     async fetch(request, env) {
         const origin = request.headers.get('Origin');
         const url = new URL(request.url);
+        if (url.pathname.startsWith('/auth/')) return authRoute(request, env, url);
+        if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+            return new Response(INDEX_HTML, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+        }
         const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Vary': 'Origin', 'Cache-Control': 'no-store' };
         const reply = (status, body) => new Response(JSON.stringify(body), { status, headers });
         if (url.pathname !== '/chat') return reply(404, { error: 'not_found' });
-        if (!env.APP_ORIGIN || origin !== env.APP_ORIGIN) return reply(403, { error: 'origin' });
+        if (!env.APP_ORIGIN || (origin !== env.APP_ORIGIN && origin !== url.origin)) return reply(403, { error: 'origin' });
         headers['Access-Control-Allow-Origin'] = origin;
         if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: {
             ...headers, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Authorization, Content-Type',
