@@ -56,8 +56,9 @@ export default {
         } catch { return reply(400, { error: 'question' }); }
         const limits = env.CHAT_LIMITS.get(env.CHAT_LIMITS.idFromName(user));
         if (!(await limits.fetch('https://limits/allow', { method: 'POST' })).ok) return reply(429, { error: 'limit' });
+        const reasons = [];
         for (const [secret, endpoint, model] of targets) {
-            if (!env[secret]) continue;
+            if (!env[secret]) { reasons.push(secret + ':missing'); continue; }
             try {
                 const r = await fetch(endpoint, {
                     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(18000),
@@ -66,12 +67,12 @@ export default {
                         { role: 'system', content: system }, { role: 'user', content: question.trim() },
                     ] }),
                 });
-                if (!r.ok) continue;
+                if (!r.ok) { reasons.push(secret + ':' + r.status); continue; }
                 const answer = (await r.json()).choices?.[0]?.message?.content;
                 if (typeof answer === 'string' && answer.trim()) return reply(200, { answer: answer.trim().slice(0, 6000) });
-            } catch { /* Try the next configured free provider. Never log prompts or credentials. */ }
+            } catch { reasons.push(secret + ':error'); }
         }
-        return reply(503, { error: 'unavailable' });
+        return reply(503, { error: 'unavailable', reasons });
     },
 };
 
