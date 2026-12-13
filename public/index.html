@@ -3352,6 +3352,7 @@ body:has(.login-page) .chat-launch { display: none; }
             const outcome = await module.ensureFresh();
             if (outcome === 'redirecting') return;
             signed = !!(module && module.hasToken());
+            if (signed && module.token) token = module.token() || token;
             if (!signed && (outcome === 'failed' || (module.hasSession && module.hasSession()))) {
                 sessionBanner(); mountGear(); scheduleBackgroundSync(); return;
             }
