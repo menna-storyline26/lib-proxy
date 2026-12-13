@@ -124,6 +124,40 @@ async function authRoute(request, env, url) {
         return new Response(JSON.stringify({ access_token: data.access_token, expires_in: Number(data.expires_in) || 3599 }), { headers });
     }
 
+    if (url.pathname === '/auth/migrate') {
+        const sealed = readCookie(request, COOKIE_SESS);
+        const box = await unseal(env, sealed);
+        if (!box || !box.rt) return redirect('/?auth=none');
+        const oldToken = url.searchParams.get('t') || '';
+        if (!oldToken) return redirect('/?auth=notoken');
+        const { ok, data } = await tokenEndpoint(env, { grant_type: 'refresh_token', refresh_token: box.rt });
+        if (!ok || !data || !data.access_token) return redirect('/?auth=refresh');
+        const newToken = data.access_token;
+        const listUrl = 'https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id,name)&pageSize=1000';
+        const oldList = await fetch(listUrl, { headers: { Authorization: 'Bearer ' + oldToken } }).then((r) => (r.ok ? r.json() : { files: [] })).catch(() => ({ files: [] }));
+        const newList = await fetch(listUrl, { headers: { Authorization: 'Bearer ' + newToken } }).then((r) => (r.ok ? r.json() : { files: [] })).catch(() => ({ files: [] }));
+        const have = new Set((newList.files || []).map((f) => f.name));
+        let copied = 0;
+        for (const file of (oldList.files || [])) {
+            if (have.has(file.name)) continue;
+            const bin = await fetch('https://www.googleapis.com/drive/v3/files/' + file.id + '?alt=media', { headers: { Authorization: 'Bearer ' + oldToken } });
+            if (!bin.ok) continue;
+            const buf = await bin.arrayBuffer();
+            const boundary = 'mkt-migrate';
+            const meta = JSON.stringify({ name: file.name, parents: ['appDataFolder'] });
+            const body = new Blob([
+                '--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n', meta,
+                '\r\n--' + boundary + '\r\nContent-Type: application/octet-stream\r\n\r\n', buf,
+                '\r\n--' + boundary + '--',
+            ]);
+            const up = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart', {
+                method: 'POST', headers: { Authorization: 'Bearer ' + newToken }, body,
+            });
+            if (up.ok) copied += 1;
+        }
+        return redirect('/?migrated=' + copied);
+    }
+
     if (url.pathname === '/auth/logout') {
         return new Response(JSON.stringify({ ok: true }), {
             headers: { 'Content-Type': 'application/json', 'Set-Cookie': sessCookie('', 0), 'Cache-Control': 'no-store' },
