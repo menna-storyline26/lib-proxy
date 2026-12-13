@@ -1,4 +1,12 @@
 
+function bookContext(book) {
+    const bits = ['الكتاب اللي المستخدمة بتسأل عنه: ' + (book.title || 'بدون عنوان')];
+    if (book.author) bits.push('المؤلف: ' + book.author);
+    if (book.notes) bits.push('ملاحظاتها عن الكتاب: ' + book.notes);
+    bits.push('خلي إجاباتك عن الكتاب ده، وافتكر إن المحادثة اللي فاتت كانت عنه.');
+    return bits.join('\n');
+}
+
 const AUDIENCES = [
     '507265551325-jt3ojp7s5hidlpgmnsgrqbu00tmoo80l.apps.googleusercontent.com',
     '507265551325-vc4ib12qjd61ujgsr9uqav3fjc5dp84s.apps.googleusercontent.com',
@@ -248,6 +256,8 @@ export default {
         } catch { return reply(401, { error: 'sign_in' }); }
         if (!request.headers.get('Content-Type')?.toLowerCase().startsWith('application/json')) return reply(415, { error: 'json' });
         let question;
+        let history = [];
+        let book = null;
         try {
             const reader = request.body.getReader();
             const parts = [];
@@ -256,14 +266,29 @@ export default {
                 const { done, value } = await reader.read();
                 if (done) break;
                 size += value.byteLength;
-                if (size > 6144) { await reader.cancel(); return reply(413, { error: 'too_long' }); }
+                if (size > 32768) { await reader.cancel(); return reply(413, { error: 'too_long' }); }
                 parts.push(value);
             }
             const bytes = new Uint8Array(size);
             let offset = 0;
             for (const p of parts) { bytes.set(p, offset); offset += p.byteLength; }
-            question = JSON.parse(new TextDecoder().decode(bytes)).question;
+            const payload = JSON.parse(new TextDecoder().decode(bytes));
+            question = payload.question;
             if (typeof question !== 'string' || !question.trim() || question.length > 1000) throw Error();
+            if (Array.isArray(payload.history)) {
+                history = payload.history
+                    .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
+                    .slice(-12)
+                    .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 2000) }));
+            }
+            if (payload.book && typeof payload.book === 'object') {
+                const b = payload.book;
+                book = {
+                    title: String(b.title || '').slice(0, 200),
+                    author: String(b.author || '').slice(0, 120),
+                    notes: String(b.notes || '').slice(0, 600),
+                };
+            }
         } catch { return reply(400, { error: 'question' }); }
         const limits = env.CHAT_LIMITS.get(env.CHAT_LIMITS.idFromName(user));
         if (!(await limits.fetch('https://limits/allow', { method: 'POST' })).ok) return reply(429, { error: 'limit' });
@@ -275,7 +300,9 @@ export default {
                     method: 'POST', signal: AbortSignal.timeout(20000),
                     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env[secret]}` },
                     body: JSON.stringify({ model, ...(secret === 'OPENROUTER_SECRET' ? { provider: { data_collection: 'deny', zdr: true }, store: false } : {}), max_tokens: 700, temperature: 0.3, messages: [
-                        { role: 'system', content: system }, { role: 'user', content: question.trim() },
+                        { role: 'system', content: book ? system + '\n\n' + bookContext(book) : system },
+                        ...history,
+                        { role: 'user', content: question.trim() },
                     ] }),
                 });
                 if (!r.ok) { reasons.push(secret + ':' + r.status); continue; }
